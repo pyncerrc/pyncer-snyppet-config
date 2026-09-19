@@ -3,63 +3,24 @@ namespace Pyncer\Snyppet\Config;
 
 use Pyncer\Snyppet\Config\Table\Config\ConfigMapper;
 use Pyncer\Snyppet\Config\Table\Config\ConfigModel;
+use Pyncer\Snyppet\Config\Table\Config\ConfigValidator;
 use Pyncer\Database\ConnectionInterface;
-use Pyncer\Database\ConnectionTrait;
+use Pyncer\Snyppet\Utility\Data\AbstractDataManager;
+use Pyncer\Snyppet\Utility\Data\PreloadInterface;
+use Pyncer\Snyppet\Utility\Data\PreloadTrait;
 use Pyncer\Utility\Params;
 
-use function Pyncer\Array\data_explode as pyncer_data_explode;
-use function Pyncer\Array\data_implode as pyncer_data_implode;
-
-class ConfigManager extends Params
+class ConfigManager extends AbstractDataManager implements PreloadInterface
 {
-    use ConnectionTrait;
+    use PreloadTrait;
 
-    private array $preload = [];
-
-    public function __construct(ConnectionInterface $connection)
-    {
-        $this->setConnection($connection);
-    }
-
-    public function getArray(string $key, $empty = []): ?Array
-    {
-        $value = $this->get($key);
-        if ($value !== null) {
-            $value = pyncer_data_explode(',', $value);
-        }
-
-        if ($value === null || $value === []) {
-            $value = $empty;
-        }
-
-        return $value;
-    }
-
-    public function setArray(string $key, ?iterable $value): static
-    {
-        if ($value === null) {
-            $this->set($key, null);
-            return $this;
-        }
-
-        $this->set($key, pyncer_data_implode(',', [...$value]));
-        return $this;
-    }
-
-    public function getPreload(string $key): bool
-    {
-        return $this->preload[$key] ?? false;
-    }
-
-    public function setPreload(string $key, bool $value): static
-    {
-        $this->preload[$key] = $value;
-        return $this;
-    }
+    public function __construct(
+        protected ConnectionInterface $connection
+    ) {}
 
     public function preload(): static
     {
-        $mapper = new ConfigMapper($this->getConnection());
+        $mapper = new ConfigMapper($this->connection);
         $result = $mapper->selectAllPreloaded();
 
         foreach ($result as $configModel) {
@@ -72,48 +33,73 @@ class ConfigManager extends Params
 
     public function load(string ...$keys): static
     {
-        $configMapper = new ConfigMapper($this->getConnection());
+        $configMapper = new ConfigMapper($this->connection);
         $result = $configMapper->selectAllByKeys($keys);
 
         foreach ($result as $configModel) {
             $this->set($configModel->getKey(), $configModel->getValue());
+            $this->setPreload($configModel->getKey(), $configModel->getPreload());
         }
 
         return $this;
     }
-    public function save(string ...$keys): static
+
+    public function validate(string ...$keys): array
     {
-        $configMapper = new ConfigMapper($this->getConnection());
+        $errors = [];
 
         foreach ($keys as $key) {
-            $configModel = $configMapper->selectByKey($key);
-
-            $value = $this->get($key);
+            $value = $this->getString($key, null);
 
             if ($value === null) {
-                if ($configModel) {
-                    $configMapper->delete($configModel);
+                continue;
+            }
+
+            $preload = $this->getPreload($key);
+
+            $validator = new ConfigValidator($connection);
+            [$data, $itemErrors] = $validator->validateData([
+                'key' => $key,
+                'value' => $value,
+                'preload' => $preload,
+            ]);
+
+            if ($itemErrors) {
+                $errors[$key] = $itemErrors;
+            }
+        }
+
+        return $errors;
+    }
+
+    public function save(string ...$keys): static
+    {
+        $valueMapper = new ConfigMapper($this->connection);
+
+        foreach ($keys as $key) {
+            $valueModel = $valueMapper->selectByKey($this->userId, $key);
+
+            $value = $this->getString($key, null);
+
+            if ($value === null) {
+                if ($valueModel) {
+                    $valueMapper->delete($valueModel);
                 }
 
                 continue;
             }
 
-            if (!$configModel) {
-                $configModel = new ConfigModel();
-                $configModel->setKey($key);
+            if (!$valueModel) {
+                $valueModel = new ConfigModel();
+                $valueModel->setUserId($this->userId);
+                $valueModel->setKey($key);
             }
 
-            $value = match ($value) {
-                true => '1',
-                false => '0',
-                default => strval($value),
-            };
+            $valueModel->setValue($value);
 
-            $configModel->setValue($value);
+            $valueModel->setPreload($this->getPreload($key));
 
-            $configModel->setPreload($this->preload[$key] ?? false);
-
-            $configMapper->replace($configModel);
+            $valueMapper->replace($valueModel);
         }
 
         return $this;
