@@ -74,32 +74,31 @@ class ConfigManager extends AbstractDataManager implements PreloadInterface
 
     public function save(string ...$keys): static
     {
-        $valueMapper = new ConfigMapper($this->connection);
+        $configMapper = new ConfigMapper($this->connection);
 
         foreach ($keys as $key) {
-            $valueModel = $valueMapper->selectByKey($this->userId, $key);
+            $configModel = $configMapper->selectByKey($key);
 
             $value = $this->getString($key, null);
 
             if ($value === null) {
-                if ($valueModel) {
-                    $valueMapper->delete($valueModel);
+                if ($configModel) {
+                    $configMapper->delete($configModel);
                 }
 
                 continue;
             }
 
-            if (!$valueModel) {
-                $valueModel = new ConfigModel();
-                $valueModel->setUserId($this->userId);
-                $valueModel->setKey($key);
+            if (!$configModel) {
+                $configModel = new ConfigModel();
+                $configModel->setKey($key);
             }
 
-            $valueModel->setValue($value);
+            $configModel->setValue($value);
 
-            $valueModel->setPreload($this->getPreload($key));
+            $configModel->setPreload($this->getPreload($key));
 
-            $valueMapper->replace($valueModel);
+            $configMapper->replace($configModel);
         }
 
         return $this;
